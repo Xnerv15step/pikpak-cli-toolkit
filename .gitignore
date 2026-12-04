@@ -1,0 +1,8 @@
+# Local reports and plans (private metadata)
+*.csv
+PikPak_Scan_Errors_*.txt
+PikPak_Duplicate_Paths*.txt
+*.log
+.env
+.env.*
+*.zip
