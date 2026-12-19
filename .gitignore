@@ -6,3 +6,8 @@ PikPak_Duplicate_Paths*.txt
 .env
 .env.*
 *.zip
+
+# Auto-cleanup previews and local configuration
+CleanupPreview_*.txt
+CleanupPlan_*.txt
+rclone.conf
