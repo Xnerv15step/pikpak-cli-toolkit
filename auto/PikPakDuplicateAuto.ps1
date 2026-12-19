@@ -40,12 +40,13 @@ while ($queue.Count -gt 0) {
  }
  Write-Host "Folders: $folders | Files: $($files.Count) | Pending folders: $($queue.Count)"
 }
-$nameGroups=@($files | Group-Object FileName | Where-Object Count -gt 1)
-$groups=@($files | Where-Object { $_.Hash -match '^[0-9a-f]{40}$' -and $_.SizeBytes -match '^\d+$' } | Group-Object Hash | Where-Object Count -gt 1)
+$nameGroups=@($files | Where-Object { -not [string]::IsNullOrWhiteSpace($_.FileName) } | Group-Object FileName | Where-Object Count -gt 1)
+$hashGroups=@($files | Where-Object { -not [string]::IsNullOrWhiteSpace($_.Hash) } | Group-Object Hash | Where-Object Count -gt 1)
+$groups=@($hashGroups | Where-Object { $_.Name -match '^[0-9a-f]{40}$' })
 $plan=New-Object 'System.Collections.Generic.List[object]'
 $n=0; [decimal]$bytes=0
 foreach ($g in $groups) {
- if (@($g.Group | Group-Object SizeBytes).Count -ne 1) { Write-Warning 'Hash group with inconsistent sizes skipped'; continue }
+ if (@($g.Group | Where-Object { $_.SizeBytes -notmatch '^\d+$' }).Count -gt 0 -or @($g.Group | Group-Object SizeBytes).Count -ne 1) { Write-Warning 'Hash group with invalid or inconsistent sizes skipped'; continue }
  $n++; $j=0
  foreach ($r in $g.Group) {
   $j++; $action=if ($j -eq 1) {'KEEP'} else {'TRASH'}
@@ -57,13 +58,37 @@ $stamp=Get-Date -Format 'yyyyMMdd_HHmmss_fff'
 $report=Join-Path $PSScriptRoot "CleanupPlan_$stamp.csv"
 $preview=Join-Path $PSScriptRoot "CleanupPreview_$stamp.txt"
 $log=Join-Path $PSScriptRoot "CleanupLog_$stamp.csv"
-$nameGroups | ForEach-Object {$_.Group} | Export-Csv -LiteralPath (Join-Path $PSScriptRoot "SameNames_$stamp.csv") -NoTypeInformation -Encoding UTF8
-Write-Host "Same-name groups: $($nameGroups.Count) | Eligible hash groups: $n"
+# Keep both kinds of duplicates in one read-only report.
+$duplicateReport = Join-Path $PSScriptRoot "PikPak_Duplicate_Report_$stamp.csv"
+$reportRows = @(foreach ($category in @('Same filename','Same hash')) {
+ $selectedGroups = if ($category -eq 'Same filename') { $nameGroups } else { $hashGroups }
+ foreach ($group in $selectedGroups) {
+  foreach ($file in $group.Group) {
+   [pscustomobject]@{
+    DuplicateType=$category; GroupKey=$group.Name; FileName=$file.FileName
+    SizeBytes=$file.SizeBytes; Hash=$file.Hash; Path=$file.Path
+    FileId=$file.FileId; ParentFolderId=$file.ParentFolderId
+   }
+  }
+ }
+})
+if ($reportRows.Count -gt 0) {
+ $reportRows | Export-Csv -LiteralPath $duplicateReport -NoTypeInformation -Encoding UTF8
+ Write-Host "Duplicate report: $duplicateReport"
+}
+Write-Host "Folders scanned: $folders | Files scanned: $($files.Count)"
+Write-Host "Same-name groups: $($nameGroups.Count) | Same-hash groups: $($hashGroups.Count) | Eligible hash groups: $n"
 if ($plan.Count -eq 0) { Write-Host 'Nothing to clean'; exit }
 $plan | Export-Csv -LiteralPath $report -NoTypeInformation -Encoding UTF8
 $plan | ForEach-Object { 'Group {0} [{1}] {2} {3}' -f $_.Group,$_.Number,$_.Action,$_.Path } | Set-Content -LiteralPath $preview -Encoding UTF8
 Write-Host "KEEP: $n | TRASH: $($plan.Count-$n) | Logical GB: $([math]::Round($bytes/1000000000,2))"
 Write-Host "Review: $preview"
+Write-Host 'Reports and preview saved. Choose whether to continue.'
+$mode = Read-Host 'Press ENTER to finish scan only, or type 2 to continue to cleanup'
+if (([string]$mode).Trim() -ne '2') {
+ Write-Host 'Scan only. No cloud files were changed.'
+ exit
+}
 $helpText=(& pikpak rm --help | Out-String)
 if ($LASTEXITCODE -ne 0 -or $helpText -notmatch '(?i)Move files or folders to the recycle bin') {throw 'Trash support not verified; no changes made'}
 Write-Host $helpText
